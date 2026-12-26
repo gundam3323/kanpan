@@ -942,6 +942,11 @@
       }
       cand.push({ p:p, src:src });
     }
+    // 波浪拐点先加（同一个价位只留第一条，标签显示"波浪高/低"）
+    piv.slice(-12).forEach(function(x){
+      add(x.p, fmtDate(x.d) + (x.type === 'H' ? ' 波浪高' : ' 波浪低'));
+    });
+    var imp0 = findImpulse(piv);
     for(var i = 2; i < n - 2; i++){
       var b = bars[i];
       if(b.h >= bars[i-1].h && b.h >= bars[i-2].h && b.h >= bars[i+1].h && b.h >= bars[i+2].h) add(b.h, fmtDate(b.d) + ' 高点');
@@ -952,9 +957,6 @@
     var lo20 = Math.min.apply(null, last20.map(function(x){ return x.l; }));
     var hi60 = Math.max.apply(null, last60.map(function(x){ return x.h; }));
     var lo60 = Math.min.apply(null, last60.map(function(x){ return x.l; }));
-    piv.slice(-10).forEach(function(x){
-      add(x.p, fmtDate(x.d) + (x.type === 'H' ? ' 波浪高' : ' 波浪低'));
-    });
     add(hi20, '20日高'); add(lo20, '20日低'); add(hi60, '60日高'); add(lo60, '60日低');
     if(k.ma20) add(k.ma20, 'MA20');
     if(k.ma60) add(k.ma60, 'MA60');
@@ -962,6 +964,21 @@
       [0.236, 0.382, 0.5, 0.618].forEach(function(f){
         add(hi60 - (hi60 - lo60) * f, '回撤 ' + (f * 100).toFixed(1) + '%');
       });
+    }
+    // 波浪目标位（斐波那契扩展）当压力参考
+    if(imp0){
+      var seg0 = imp0.seg, pr0 = seg0.map(function(x){ return imp0.mirror ? -x.p : x.p; });
+      var rng0 = pr0[1] - pr0[0];
+      if(rng0 > 0){
+        if(imp0.m >= 4){
+          add(Math.abs(pr0[2] + rng0 * 1.618), '波浪3浪目标(1.618倍)');
+          add(Math.abs(pr0[2] + rng0 * 2.618), '波浪3浪目标(2.618倍)');
+        }
+        if(imp0.m >= 5){
+          add(Math.abs(pr0[4] + rng0 * 0.618), '波浪5浪目标(0.618倍)');
+          add(Math.abs(pr0[4] + rng0 * 1.0), '波浪5浪目标(1.0倍)');
+        }
+      }
     }
     // 整数关口
     for(var rlv = Math.floor(price / 50) * 50; rlv > price * 0.9; rlv -= 50) add(rlv, '整数关口');
@@ -996,7 +1013,7 @@
         (mb.type === 'H' ? '向上 ' : '向下 ') + fmtDate(ma.d) + '→' + fmtDate(mb.d) +
         '（' + ((mb.p / ma.p - 1) * 100).toFixed(0) + '%）';
     }
-    var imp = findImpulse(piv);
+    var imp = imp0;
     var phaseTxt = '结构不清（未找到符合三铁律的推动浪）', detailTxt = '', fibTxt = '', spanTxt = '';
     if(imp){
       var seg = imp.seg, mm = imp.m, info = imp.info;
