@@ -100,6 +100,12 @@
   tr.hot td{border-top-color:var(--line)}
   tr.hot td:first-child{font-weight:600}
   .rank-sum{font-size:10.5px;color:var(--sub);line-height:1.7;margin:0 0 6px}
+  .bd-lz{color:#fff;background:#d93a34;border-color:#d93a34}
+  .bd-hb{color:#c98416;border-color:rgba(201,132,22,.55)}
+  .bd-yd{color:var(--sub)}
+  .main-head{font-size:15px;font-weight:700;line-height:1.55;margin:2px 0 8px;color:var(--txt)}
+  .main-head b{color:var(--up)}
+  .ladder{font-size:10.5px;color:var(--sub);line-height:1.7;margin-top:6px}
 </style>
 </head>
 <body>
@@ -157,6 +163,17 @@
     </details>
   </section>
 
+  <section class="card" id="mainCard">
+    <div class="sector-head">
+      <span class="t">主线雷达 · 概念</span>
+      <span class="asof" id="mainAsOf">--</span>
+    </div>
+    <div class="main-head" id="mainHead">读取中…</div>
+    <div id="mainBody"><div class="hint">读取中…</div></div>
+    <div class="ladder" id="mainLadder"></div>
+    <div class="mini-s" id="mainNote">分＝涨停 30＋涨幅 20＋资金 20＋连榜 15＋龙头 15（资金取不到时去掉该项、按 80 满折算）；资金＝东财概念主力净流入；涨停＝今日涨停池 ∩ 概念成分；连榜＝连续刷新进前 10 次数；仅供参考</div>
+  </section>
+
   <section class="card" id="taCard">
     <div class="sector-head">
       <span class="t">支撑 / 压力 · 波浪</span>
@@ -169,7 +186,7 @@
     </div>
     <div id="srBody"><div class="hint">读取中…</div></div>
     <div id="waveBox"></div>
-    <div class="mini-s">支撑压力 = 波浪拐点 + 日K摆动高低点 + 20/60日高低 + MA20/MA60 + 斐波那契回撤 + 整数关口，取离现价最近的各 3 个；波浪为自适应折返（2×ATR，4%~15%）ZigZag + 三铁律校验 + 2.618× 大级别 + 斐波那契扩展，数浪仍有歧义，仅供参考</div>
+    <div class="mini-s">支撑压力 = 日K摆动高低点 + 20/60日高低 + MA20/MA60 + 斐波那契回撤 + 整数关口，取离现价最近的各 3 个；波浪为 3% 折返自动标点粗判，数浪有歧义，仅供参考</div>
   </section>
 
   <section class="card">
@@ -191,7 +208,8 @@
   var $ = function(id){ return document.getElementById(id); };
   var state = { extraQuotes:[], fundMap:{}, sectorStats:null, pools:null, poolDate:'',
                 kline:{ma5:null, ma20:null, ma60:null, bars:[]}, m:null, maxTemp:0,
-                klines:{}, taCode:'sh000001', idxQuotes:[], rankSnap:null, rankSnapDate:'' };
+                klines:{}, taCode:'sh000001', idxQuotes:[], rankSnap:null, rankSnapDate:'',
+                sinaConcepts:null, conceptMap:null, conceptFund:null, mainStreak:{}, mainStreakDate:'' };
 
   // 124 个腾讯二级行业代码（对齐申万 801xxx.SI），名称用本表，避免 qt.gtimg.cn 的 GBK 乱码
   var SW2 = [
@@ -480,9 +498,10 @@
       if(state.poolDate !== today.date){
         state.poolDate = today.date;
         state.maxTemp = 0;
-        loadPools(today.date).then(renderDecision);
+        loadPools(today.date).then(function(){ renderDecision(); renderMainline(); });
       }
       renderDecision();
+      renderMainline();
       $('foot').textContent = '腾讯行情 · 资金：东财口径 · 时点 ' + md(today.date) + ' ' + hm(h) + ' · 刷新 ' + nowStr() + ' · 30 秒';
     });
   }
@@ -654,7 +673,8 @@
       function tc(x){ return x && x.data && typeof x.data.tc === 'number' ? x.data.tc : null; }
       var zt = tc(r[0]);
       if(zt === null){ state.pools = null; return; }
-      state.pools = { zt:zt, dt:tc(r[1]) || 0, zb:tc(r[2]) || 0 };
+      var ztPool = (r[0].data && r[0].data.pool) || [];
+      state.pools = { zt:zt, dt:tc(r[1]) || 0, zb:tc(r[2]) || 0, ztPool: ztPool };
     }).catch(function(){ state.pools = null; });
   }
   function loadKlineFor(code){
@@ -834,84 +854,25 @@
 
   // ---------- 支撑 / 压力 + 波浪粗判（基于上证日K，仅参考） ----------
   function fmtDate(d){ return d.slice(5,7) + '/' + d.slice(8,10); }
-  // 自适应 ZigZag：回撤超过 pct% 才确认转折（峰谷交替，末尾未确认点标 cur）
   function zigzag(bars, pct){
-    var piv = [], n = bars.length, i, st = 0, loI = 0, hiI = 0;
-    if(n < 4) return piv;
-    for(i = 1; i < n; i++){
-      var b = bars[i];
-      if(st === 0){
-        if(b.l < bars[loI].l) loI = i;
-        if(b.h > bars[hiI].h) hiI = i;
-        if(bars[hiI].h >= bars[loI].l * (1 + pct/100)){
-          if(loI < hiI){ piv.push({type:'L', p:bars[loI].l, d:bars[loI].d, i:loI}); st = 1; hiI = i; }
-          else { piv.push({type:'H', p:bars[hiI].h, d:bars[hiI].d, i:hiI}); st = -1; loI = i; }
-        }
-      } else if(st === 1){
-        if(b.h > bars[hiI].h) hiI = i;
-        else if(b.l <= bars[hiI].h * (1 - pct/100)){
-          if(hiI > piv[piv.length-1].i){ piv.push({type:'H', p:bars[hiI].h, d:bars[hiI].d, i:hiI}); loI = i; }
-          st = -1; loI = i;
-        }
+    var piv = [], i, b, hi = bars[0], lo = bars[0], dir = 0, ext = bars[0];
+    for(i = 1; i < bars.length; i++){
+      b = bars[i];
+      if(dir === 0){
+        if(b.h > hi.h) hi = b;
+        if(b.l < lo.l) lo = b;
+        if(hi.h >= lo.l * (1 + pct/100)){ dir = 1; piv.push({ type:'L', p:lo.l, d:lo.d }); ext = hi; }
+        else if(lo.l <= hi.h * (1 - pct/100)){ dir = -1; piv.push({ type:'H', p:hi.h, d:hi.d }); ext = lo; }
+      } else if(dir === 1){
+        if(b.h >= ext.h) ext = b;
+        else if(b.l <= ext.h * (1 - pct/100)){ piv.push({ type:'H', p:ext.h, d:ext.d }); dir = -1; ext = b; }
       } else {
-        if(b.l < bars[loI].l) loI = i;
-        else if(b.h >= bars[loI].l * (1 + pct/100)){
-          if(loI > piv[piv.length-1].i){ piv.push({type:'L', p:bars[loI].l, d:bars[loI].d, i:loI}); hiI = i; }
-          st = 1; hiI = i;
-        }
+        if(b.l <= ext.l) ext = b;
+        else if(b.h >= ext.l * (1 + pct/100)){ piv.push({ type:'L', p:ext.l, d:ext.d }); dir = 1; ext = b; }
       }
     }
-    if(piv.length){
-      if(st === 1 && hiI > piv[piv.length-1].i) piv.push({type:'H', p:bars[hiI].h, d:bars[hiI].d, i:hiI, cur:true});
-      else if(st === -1 && loI > piv[piv.length-1].i) piv.push({type:'L', p:bars[loI].l, d:bars[loI].d, i:loI, cur:true});
-    }
+    if(dir !== 0) piv.push({ type: dir === 1 ? 'H' : 'L', p: dir === 1 ? ext.h : ext.l, d: ext.d, cur:true });
     return piv;
-  }
-  // 推动浪校验（三铁律 + 比例）
-  function pulse(seg, mirror){
-    var pr = seg.map(function(x){ return mirror ? -x.p : x.p; });
-    var w1 = pr[1]-pr[0], w3 = pr[3]-pr[2], w5 = pr[5]-pr[4];
-    var r2 = w1 > 0 ? (pr[1]-pr[2])/w1*100 : 0;
-    var r4 = w3 > 0 ? (pr[3]-pr[4])/w3*100 : 0;
-    var viol = [];
-    if(pr[2] <= pr[0]) viol.push('2浪跌破1浪起点');
-    if(w3 < w1 && w3 < w5) viol.push('3浪最短');
-    if(pr[4] <= pr[1]) viol.push('4浪与1浪重叠');
-    return { w1:w1, w3:w3, w5:w5, r2:r2, r4:r4, e3: w1>0 ? w3/w1 : 0, e5: w1>0 ? w5/w1 : 0, viol:viol };
-  }
-  // 在最近 12 个拐点里找"符合三铁律"的推动浪（6/5/4/3 浪结构）
-  function findImpulse(piv){
-    var nP = piv.length, end, m, st, seg, t, mirror, want, pr, ok, info, w1, r2, e3;
-    for(end = nP; end > 1; end--){
-      if(nP - end > 12) break;
-      for(m = 6; m >= 3; m--){
-        st = end - m; if(st < 0) continue;
-        seg = piv.slice(st, end);
-        t = seg.map(function(x){ return x.type; }).join('');
-        mirror = t.charAt(0) === 'H';
-        want = (mirror ? 'HLHLHL' : 'LHLHLH').slice(0, m);
-        if(t !== want) continue;
-        pr = seg.map(function(x){ return mirror ? -x.p : x.p; });
-        ok = true;
-        if(m >= 3 && pr[2] <= pr[0]) ok = false;
-        if(m >= 5 && pr[4] <= pr[1]) ok = false;
-        w1 = pr[1] - pr[0];
-        if(w1 > 0 && m >= 3){
-          r2 = (pr[1]-pr[2])/w1*100;
-          if(r2 < 15 || r2 > 90) ok = false;
-          if(m >= 4){ e3 = (pr[3]-pr[2])/w1; if(e3 < 0.8) ok = false; }
-        }
-        info = null;
-        if(m === 6){ info = pulse(seg, mirror); if(info.viol.length) ok = false; }
-        else if(m === 5 && ok){
-          var w3b = pr[3]-pr[2];
-          info = { r2: w1>0 ? (pr[1]-pr[2])/w1*100 : 0, r4: w3b>0 ? (pr[3]-pr[4])/w3b*100 : 0, viol:[] };
-        }
-        if(!ok) continue;
-        return { m:m, seg:seg, mirror:mirror, info:info };
-      }
-    }
-    return null;
   }
   function taName(code){
     var iq = state.idxQuotes || [];
@@ -926,13 +887,6 @@
     if(!isFinite(price)) return;
     var bars = k.bars, n = bars.length;
 
-    // 摆动阈值：2×ATR/价，夹在 4%~15%
-    var atr = 0, trn = Math.min(14, n), ai;
-    for(ai = n - trn; ai < n; ai++) atr += (bars[ai].h - bars[ai].l);
-    atr = trn ? atr / trn : 0;
-    var th = Math.max(4, Math.min(15, 2 * atr / price * 100));
-    var piv = zigzag(bars, th);
-
     // 收集候选位：摆动高低点 + 20/60 日高低 + 均线 + 斐波那契回撤
     var cand = [];
     function add(p, src){
@@ -942,11 +896,6 @@
       }
       cand.push({ p:p, src:src });
     }
-    // 波浪拐点先加（同一个价位只留第一条，标签显示"波浪高/低"）
-    piv.slice(-12).forEach(function(x){
-      add(x.p, fmtDate(x.d) + (x.type === 'H' ? ' 波浪高' : ' 波浪低'));
-    });
-    var imp0 = findImpulse(piv);
     for(var i = 2; i < n - 2; i++){
       var b = bars[i];
       if(b.h >= bars[i-1].h && b.h >= bars[i-2].h && b.h >= bars[i+1].h && b.h >= bars[i+2].h) add(b.h, fmtDate(b.d) + ' 高点');
@@ -964,21 +913,6 @@
       [0.236, 0.382, 0.5, 0.618].forEach(function(f){
         add(hi60 - (hi60 - lo60) * f, '回撤 ' + (f * 100).toFixed(1) + '%');
       });
-    }
-    // 波浪目标位（斐波那契扩展）当压力参考
-    if(imp0){
-      var seg0 = imp0.seg, pr0 = seg0.map(function(x){ return imp0.mirror ? -x.p : x.p; });
-      var rng0 = pr0[1] - pr0[0];
-      if(rng0 > 0){
-        if(imp0.m >= 4){
-          add(Math.abs(pr0[2] + rng0 * 1.618), '波浪3浪目标(1.618倍)');
-          add(Math.abs(pr0[2] + rng0 * 2.618), '波浪3浪目标(2.618倍)');
-        }
-        if(imp0.m >= 5){
-          add(Math.abs(pr0[4] + rng0 * 0.618), '波浪5浪目标(0.618倍)');
-          add(Math.abs(pr0[4] + rng0 * 1.0), '波浪5浪目标(1.0倍)');
-        }
-      }
     }
     // 整数关口
     for(var rlv = Math.floor(price / 50) * 50; rlv > price * 0.9; rlv -= 50) add(rlv, '整数关口');
@@ -1000,66 +934,202 @@
     html += '</tbody></table>';
     $('srBody').innerHTML = html;
 
-    // 波浪：自适应 ZigZag + 三铁律 + 级别 + 交替 + 斐波那契扩展
+    // 波浪：3% 折返拐点 + 粗判结构
+    var piv = zigzag(bars, 3);
     var tail = piv.slice(-6);
     var seq = tail.map(function(x){
       return (x.type === 'H' ? '高 ' : '低 ') + x.p.toFixed(0) + '（' + fmtDate(x.d) + '）';
     }).join(' → ');
-    var major = zigzag(bars, Math.min(40, th * 2.618));
-    var degTxt = '大级别：摆动不足，数不出';
-    if(major.length >= 2){
-      var ma = major[major.length-2], mb = major[major.length-1];
-      degTxt = '大级别（' + (Math.min(40, th * 2.618)).toFixed(0) + '%摆动）：' +
-        (mb.type === 'H' ? '向上 ' : '向下 ') + fmtDate(ma.d) + '→' + fmtDate(mb.d) +
-        '（' + ((mb.p / ma.p - 1) * 100).toFixed(0) + '%）';
-    }
-    var imp = imp0;
-    var phaseTxt = '结构不清（未找到符合三铁律的推动浪）', detailTxt = '', fibTxt = '', spanTxt = '';
-    if(imp){
-      var seg = imp.seg, mm = imp.m, info = imp.info;
-      var cur = !!seg[seg.length-1].cur;
-      var curTxt = cur ? '（末点未确认）' : '（已完成）';
-      if(imp.mirror){
-        phaseTxt = cur
-          ? {6:'下跌第5浪' + curTxt, 5:'下跌第4浪反弹中' + curTxt, 4:'下跌第3浪（主跌）' + curTxt, 3:'下跌第2浪反弹' + curTxt}[mm]
-          : {6:'下跌第5浪' + curTxt, 5:'下跌第4浪反弹结束', 4:'下跌第3浪走完', 3:'下跌第2浪反弹走完'}[mm];
-      } else {
-        phaseTxt = cur
-          ? {6:'第5浪（末升段）' + curTxt, 5:'第4浪回调中' + curTxt, 4:'第3浪（主升浪）' + curTxt, 3:'第2浪回调' + curTxt}[mm]
-          : {6:'第5浪（末升段）' + curTxt, 5:'第4浪回调结束·等第5浪', 4:'第3浪走完', 3:'第2浪回调走完'}[mm];
-      }
-      spanTxt = fmtDate(seg[0].d) + ' → ' + fmtDate(seg[seg.length-1].d) + '（' + mm + ' 浪结构）';
-      detailTxt = '三铁律：通过';
-      if(info && info.r2 && info.r4){
-        var alt = (info.r2 >= 50 && info.r4 <= 40) ? '典型交替（2浪深、4浪浅）'
-                : (info.r2 <= 40 && info.r4 >= 45) ? '交替异常（2浪浅、4浪深）' : '无明显交替';
-        detailTxt += ' ｜ 2浪 ' + info.r2.toFixed(0) + '% / 4浪 ' + info.r4.toFixed(0) + '%（' + alt + '）';
-      }
-      // 斐波那契回调位 + 扩展位（相对 1 浪长度）
-      var pr = seg.map(function(x){ return imp.mirror ? -x.p : x.p; });
-      var rng = pr[1] - pr[0];
-      if(rng > 0){
-        var lv = [0.382, 0.5, 0.618, 0.786].map(function(f){
-          return (f*100).toFixed(1) + '%: ' + Math.abs(pr[0] + rng * f).toFixed(0);
-        }).join(' / ');
-        fibTxt = (imp.mirror ? '反弹阻力位 ' : '回调位 ') + lv;
-        if(mm >= 4){
-          fibTxt += '<br>3浪目标：1.618倍 ' + Math.abs(pr[2] + rng * 1.618).toFixed(0) +
-                    ' ／ 2.618倍 ' + Math.abs(pr[2] + rng * 2.618).toFixed(0);
-        }
-        if(mm >= 5){
-          fibTxt += '<br>5浪目标：0.618倍 ' + Math.abs(pr[4] + rng * 0.618).toFixed(0) +
-                    ' ／ 1.0倍 ' + Math.abs(pr[4] + rng * 1.0).toFixed(0);
-        }
-      }
+    var lows = piv.filter(function(x){ return x.type === 'L'; }).slice(-2);
+    var highs = piv.filter(function(x){ return x.type === 'H'; }).slice(-2);
+    var judge = '拐点不够，先不判';
+    if(lows.length === 2 && highs.length === 2){
+      var upL = lows[1].p > lows[0].p, upH = highs[1].p > highs[0].p;
+      var lastT = piv[piv.length-1].type;
+      if(upL && upH) judge = '低点、高点都在抬高 → 上升结构，当前' + (lastT === 'L' ? '在回调（可能是 2 浪或 4 浪）' : '在冲高（3 浪或 5 浪段）');
+      else if(!upL && !upH) judge = '低点、高点都在降低 → 下降结构，反弹更像是 B 浪';
+      else judge = '高低点不齐 → 震荡，浪型划不清';
     }
     $('waveBox').innerHTML =
-      '<div class="parts" style="margin:2px 0 4px">波浪拐点（自适应 ' + th.toFixed(1) + '% 折返）：' + (seq || '--') + '</div>' +
-      '<div class="good">位置：' + phaseTxt + (spanTxt ? ' ｜ ' + spanTxt : '') + '</div>' +
-      (detailTxt ? '<div class="mini-s">' + detailTxt + '</div>' : '') +
-      '<div class="mini-s">' + degTxt + '</div>' +
-      (fibTxt ? '<div class="mini-s">' + fibTxt + '</div>' : '');
+      '<div class="parts" style="margin:2px 0 4px">波浪拐点（3% 折返）：' + (seq || '--') + '</div>' +
+      '<div class="good">粗判：' + judge + '</div>';
     $('taAsOf').textContent = '日K' + (m && m.date ? ' · ' + md(m.date) : '');
+  }
+
+  // ---------- 主线雷达：概念板块 + 涨停数 + 资金 ----------
+  function loadScriptGBK(url, timeout){
+    return new Promise(function(resolve, reject){
+      var s = document.createElement('script');
+      var timer = setTimeout(function(){ done(); reject(new Error('超时')); }, timeout || 9000);
+      function done(){ clearTimeout(timer); if(s.parentNode) s.parentNode.removeChild(s); }
+      s.charset = 'gbk';
+      s.onload = function(){ done(); resolve(); };
+      s.onerror = function(){ done(); reject(new Error('网络不可达')); };
+      s.src = url; document.head.appendChild(s);
+    });
+  }
+  function loadSinaConcepts(){
+    return loadScriptGBK('https://vip.stock.finance.sina.com.cn/q/view/newFLJK.php?param=class', 9000)
+      .then(function(){
+        var raw = window.S_Finance_bankuai_class;
+        if(!raw) throw new Error('无数据');
+        var out = {};
+        Object.keys(raw).forEach(function(k){
+          var p = String(raw[k]).split(',');
+          if(p.length < 13) return;
+          out[k] = { name:p[1], count:parseInt(p[2], 10) || 0, pct:parseFloat(p[5]),
+                     amount:parseFloat(p[7]), leadName:p[12], leadPct:parseFloat(p[9]) };
+        });
+        if(Object.keys(out).length) state.sinaConcepts = out;
+      }).catch(function(){ /* 保留上次的 */ });
+  }
+  function loadConceptMap(){
+    if(state.conceptMap) return Promise.resolve();
+    if(window.KP_CONCEPTS){ state.conceptMap = window.KP_CONCEPTS; return Promise.resolve(); }
+    return loadScript('concepts.js', 9000).then(function(){
+      state.conceptMap = window.KP_CONCEPTS || null;
+    }).catch(function(){});
+  }
+  function loadConceptFund(){
+    // 东财概念板块主力净流入（f62）；接口不通就保留上次结果
+    var base = 'https://push2.eastmoney.com/api/qt/clist/get?pz=100&po=1&np=1&fltt=2&invt=2&fid=f3' +
+               '&fs=m%3A90%2Bt%3A3&fields=f12,f14,f62&ut=bd1d9ddb04089700cf9c27f6f7426281';
+    var seq = Promise.resolve();
+    [1, 2, 3, 4, 5, 6].forEach(function(pn){
+      seq = seq.then(function(){
+        return jsonp(base + '&pn=' + pn, 'cb', 5000).then(function(d){
+          var rows = d && d.data && d.data.diff;
+          if(!rows) return;
+          if(!Array.isArray(rows)) rows = Object.keys(rows).map(function(k){ return rows[k]; });
+          state.conceptFund = state.conceptFund || {};
+          rows.forEach(function(r){
+            var v = parseFloat(r.f62);
+            if(r.f14 && isFinite(v)) state.conceptFund[r.f14] = v / 1e8;
+          });
+        }).catch(function(){});
+      });
+    });
+    return seq;
+  }
+  function updateConceptStreaks(rows){
+    var dk = todayStr(), now = Date.now();
+    if(state.mainStreakDate !== dk){
+      state.mainStreakDate = dk;
+      state.mainStreak = {};
+      state.mainStreakAt = 0;
+      try{
+        var s = localStorage.getItem('kp_main_streak');
+        if(s){ var o = JSON.parse(s); if(o && o.date === dk && o.snap) state.mainStreak = o.snap; }
+      }catch(e){}
+    }
+    var rank = rows.slice().sort(function(a,b){ return (b.zt - a.zt) || (b.pct - a.pct); });
+    if(state.mainStreakAt && now - state.mainStreakAt < 25000){
+      rows.forEach(function(r){ r.streak = state.mainStreak[r.name] || 0; });
+      return;
+    }
+    state.mainStreakAt = now;
+    var next = {};
+    rank.slice(0, 10).forEach(function(r){ next[r.name] = (state.mainStreak[r.name] || 0) + 1; });
+    state.mainStreak = next;
+    try{ localStorage.setItem('kp_main_streak', JSON.stringify({ date: dk, snap: next })); }catch(e){}
+    rows.forEach(function(r){ r.streak = next[r.name] || 0; });
+  }
+  function renderMainline(){
+    var sc = state.sinaConcepts, map = state.conceptMap;
+    if(!sc || !map) return;
+    var ztByCode = {};
+    if(state.pools && state.pools.ztPool){
+      state.pools.ztPool.forEach(function(x){ ztByCode[x.c] = x; });
+    }
+    var fundMap = state.conceptFund;
+    var SKIP = /融资融券|转融券|沪股通|深股通|港股通|昨日|大盘|中盘|小盘|微盘|预盈|预亏|预增|预减|高送转|次新|破净|低价股|百元股|ST|绩优|亏损|社保|QFII|基金重仓|券商重仓|机构重仓|上证50|沪深300|中证|富时|MSCI|标普|道琼斯|转债|国债|股权激励|回购|北交所|含H|AB股|AH股|参股金融|参股银行|参股券商|养老金|证金|汇金/;
+    var rows = [];
+    Object.keys(sc).forEach(function(code){
+      var c = sc[code], m = map[code];
+      if(!m || !m.c) return;
+      if(SKIP.test(c.name || m.n)) return;
+      var zt = 0, maxLb = 0, names = [];
+      for(var i = 0; i < m.c.length; i++){
+        var z = ztByCode[m.c[i]];
+        if(z){
+          zt++;
+          var lb = z.lbc || 1;
+          if(lb > maxLb) maxLb = lb;
+          if(names.length < 2) names.push(z.n);
+        }
+      }
+      rows.push({ name: c.name || m.n, pct: c.pct, amount: c.amount, zt: zt, maxLb: maxLb,
+                  fund: (fundMap && fundMap[c.name] !== undefined) ? fundMap[c.name] : null,
+                  lead: c.leadName, leadPct: c.leadPct, ztNames: names });
+    });
+    if(!rows.length) return;
+    updateConceptStreaks(rows);
+    var hasFund = rows.some(function(r){ return r.fund !== null; });
+    rows.forEach(function(r){
+      var p = isFinite(r.pct) ? r.pct : 0, s = 0;
+      s += r.zt >= 5 ? 30 : r.zt >= 3 ? 24 : r.zt === 2 ? 18 : r.zt === 1 ? 9 : 0;
+      s += p >= 3 ? 20 : p >= 1.5 ? 15 : p >= 0.5 ? 10 : p >= 0 ? 5 : 0;
+      if(hasFund){
+        if(r.fund === null) s += 8;
+        else s += r.fund > 10 ? 20 : r.fund > 3 ? 16 : r.fund > 1 ? 13 : r.fund > 0 ? 10 : r.fund > -1 ? 4 : 0;
+      }
+      s += r.streak >= 10 ? 15 : r.streak >= 5 ? 12 : r.streak >= 3 ? 8 : r.streak >= 1 ? 4 : 0;
+      s += r.maxLb >= 4 ? 15 : r.maxLb === 3 ? 11 : r.maxLb === 2 ? 7 : r.maxLb === 1 ? 3 : 0;
+      r.score = hasFund ? s : Math.round(s * 100 / 80);
+      r.label = (r.zt >= 3 && p > 0 && r.score >= 60) ? '主线'
+              : (r.zt >= 2 && r.score >= 50) ? '候补'
+              : (r.zt <= 1 && p >= 2) ? '异动' : '弱';
+    });
+    rows.sort(function(a,b){ return b.score - a.score || b.zt - a.zt; });
+    var top = rows.slice(0, 8);
+    var mains = rows.filter(function(r){ return r.label === '主线'; }).slice(0, 2);
+    var head;
+    if(mains.length){
+      head = '今日主线：' + mains.map(function(r){
+        var p = isFinite(r.pct) ? r.pct : 0;
+        return r.name + '（涨停 ' + r.zt + ' · ' + sign(p) + p.toFixed(1) + '%' +
+               (r.maxLb >= 2 ? ' · 最高 ' + r.maxLb + ' 板' : '') + ' · ' + Math.round(r.score) + ' 分）';
+      }).join(' ／ ');
+    } else {
+      head = '还没识别出明确主线，先看候选（最高 ' + Math.round(top[0].score) + ' 分）';
+    }
+    $('mainHead').textContent = head;
+
+    var html = '<table><thead><tr><th>概念</th><th>涨停</th><th>涨幅</th><th>资金(亿)</th><th>分</th></tr></thead><tbody>';
+    top.forEach(function(r){
+      var p = isFinite(r.pct) ? r.pct : 0;
+      var labCls = r.label === '主线' ? 'bd-lz' : r.label === '候补' ? 'bd-hb' : 'bd-yd';
+      var badge = '<span class="bd ' + labCls + '">' + r.label + '</span>';
+      if(r.streak >= 3) badge += '<span class="bd">连' + r.streak + '</span>';
+      var sub;
+      if(r.zt > 0){
+        sub = '涨停：' + r.ztNames.join('、') + (r.maxLb >= 2 ? ' · 最高 ' + r.maxLb + ' 板' : '');
+      } else {
+        sub = r.lead ? '领涨 ' + r.lead + ' ' + (isFinite(r.leadPct) ? sign(r.leadPct) + r.leadPct.toFixed(1) + '%' : '') : '';
+      }
+      html += '<tr' + (r.label === '主线' ? ' class="hot"' : '') + '>' +
+              '<td class="name">' + r.name + badge + '<span class="shape">' + sub + '</span></td>' +
+              '<td>' + (r.zt || '--') + '</td>' +
+              '<td class="' + cls(p) + '">' + sign(p) + p.toFixed(2) + '%</td>' +
+              '<td class="' + (r.fund === null ? 'flat' : cls(r.fund)) + '">' +
+              (r.fund === null ? '--' : sign(r.fund) + r.fund.toFixed(1)) + '</td>' +
+              '<td><b>' + Math.round(r.score) + '</b></td></tr>';
+    });
+    html += '</tbody></table>';
+    $('mainBody').innerHTML = html;
+
+    var ladder = '', p2 = state.pools;
+    if(p2 && p2.ztPool && p2.ztPool.length){
+      var best = null;
+      p2.ztPool.forEach(function(x){ if(!best || (x.lbc || 1) > (best.lbc || 1)) best = x; });
+      ladder = '涨停梯队：最高 ' + (best.lbc || 1) + ' 板 ' + best.n + ' · 涨停 ' + p2.zt +
+               ' / 跌停 ' + p2.dt + ' / 炸板 ' + p2.zb;
+    } else if(p2){
+      ladder = '涨停 ' + p2.zt + ' / 跌停 ' + p2.dt + ' / 炸板 ' + p2.zb;
+    }
+    $('mainLadder').textContent = ladder;
+    $('mainAsOf').textContent = (state.m && state.m.closed ? '收盘 · ' : '实时 · ') + nowStr() +
+      (hasFund ? '' : ' · 资金缺');
   }
 
   // ---------- 启动 ----------
@@ -1075,6 +1145,12 @@
       $('mkt').textContent = '连接失败';
     });
     loadRank();
+    loadConceptMap().then(loadSinaConcepts).then(function(){
+      if(!state.fundTs || Date.now() - state.fundTs > 60000){
+        state.fundTs = Date.now();
+        return loadConceptFund();
+      }
+    }).then(renderMainline).catch(function(){ renderMainline(); });
   }
   $('clock').parentNode.onclick = refresh;
   (function(){
