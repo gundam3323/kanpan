@@ -106,6 +106,10 @@
   .main-head{font-size:15px;font-weight:700;line-height:1.55;margin:2px 0 8px;color:var(--txt)}
   .main-head b{color:var(--up)}
   .ladder{font-size:10.5px;color:var(--sub);line-height:1.7;margin-top:6px}
+  .auc-verdict{font-size:17px;font-weight:750;line-height:1.4;margin:2px 0 4px;color:var(--neutral)}
+  .auc-verdict.up{color:var(--up)} .auc-verdict.down{color:var(--down)}
+  .auc-verdict.warn{color:#c98416} .auc-verdict.flat{color:var(--neutral)}
+  .auc-nums{font-size:11px;color:var(--sub);line-height:1.6;font-variant-numeric:tabular-nums}
 </style>
 </head>
 <body>
@@ -131,7 +135,14 @@
     </section>
   </div>
 
-  <div class="auc-line"><span class="k">集合竞价</span><span class="v" id="aucVal">--</span></div>
+  <section class="card" id="aucCard" style="padding:12px 14px">
+    <div class="sector-head" style="margin-bottom:2px">
+      <span class="t">集合竞价</span>
+      <span class="asof" id="aucAsOf">09:25 定型</span>
+    </div>
+    <div class="auc-verdict" id="aucVerdict">--</div>
+    <div class="auc-nums" id="aucNums">--</div>
+  </section>
 
   <section class="card" id="decCard">
     <div class="sector-head">
@@ -427,6 +438,50 @@
     return [parseFloat(z[2]), parseFloat(z[3]), parseFloat(z[4])];
   }
 
+  // ---------- 集合竞价：一句话强弱 ----------
+  function auctionJudge(openPct, ratio){
+    if(openPct === null || !isFinite(openPct) || ratio === null || !isFinite(ratio)) return null;
+    var hi = openPct > 0.05, lo = openPct < -0.05;
+    var heavy = ratio > 10, light = ratio < -10;
+    var txt, cls;
+    if(!hi && !lo){ txt = '平开 · 观望'; cls = 'flat'; }
+    else if(hi){
+      if(light){ txt = '⚠ 防高开低走'; cls = 'warn'; }
+      else if(heavy){ txt = '偏强'; cls = 'up'; }
+      else { txt = '高开，量能一般 · 观察'; cls = 'flat'; }
+      if(openPct > 1) txt += '（开太高，防兑现）';
+    } else {
+      if(heavy){ txt = '偏弱'; cls = 'down'; }
+      else if(light){ txt = '低开缩量 · 观望'; cls = 'flat'; }
+      else { txt = '低开，量能一般 · 观察'; cls = 'flat'; }
+    }
+    return { txt: txt, cls: cls };
+  }
+  function renderAuction(openPct, aucCur, aucBase, ratio, ph, dateLabel){
+    var jud = auctionJudge(openPct, ratio);
+    var v = $('aucVerdict'), n = $('aucNums');
+    var num = [];
+    if(openPct !== null && isFinite(openPct)){
+      num.push('上证 ' + (openPct >= 0 ? '+' : '') + openPct.toFixed(2) + '%');
+    }
+    if(aucCur !== null && isFinite(aucCur) && aucBase !== null && isFinite(aucBase) && aucBase > 0){
+      num.push('竞价额 ' + fmt(aucCur / 1e8) + ' 亿（昨 ' + fmt(aucBase / 1e8) + ' 亿，' +
+               (ratio >= 0 ? '+' : '') + ratio.toFixed(0) + '%）');
+    }
+    if(jud){
+      v.textContent = jud.txt;
+      v.className = 'auc-verdict ' + jud.cls;
+    } else if(ph === 'auction'){
+      v.textContent = '竞价进行中 · 9:20 后再看';
+      v.className = 'auc-verdict flat';
+    } else {
+      v.textContent = '--';
+      v.className = 'auc-verdict flat';
+    }
+    n.textContent = num.length ? num.join(' · ') : '--';
+    $('aucAsOf').textContent = '09:25 定型 · 9:20 前可撤单';
+  }
+
   // ---------- 核心：量能同期对比 + 竞价事实 ----------
   function loadCore(){
     var u = 'https://web.ifzq.gtimg.cn/appstock/app/day/query?code=';
@@ -444,24 +499,18 @@
       var rest = /SH_close/.test(marketStr(r[0], SH));
       var closed = ph === 'closed' || rest;
 
-      // 竞价事实：0930 首条累计成交额 ≈ 集合竞价成交额（实测 12/25 两市 98.2 亿）
+      // 竞价：上证开盘幅度 × 竞价额同比 → 一句话判断强弱
+      var shq0 = quoteOf(r[0], SH);
+      var oPx = shq0 ? parseFloat(shq0[5]) : NaN;
+      var pClose = shq0 ? parseFloat(shq0[4]) : NaN;
+      if(!isFinite(oPx) || oPx <= 0) oPx = shq0 ? parseFloat(shq0[3]) : NaN;   // 竞价阶段用参考价顶
+      var openPct0 = (isFinite(oPx) && isFinite(pClose) && pClose > 0) ? (oPx / pClose - 1) * 100 : null;
       var aucCur = amountAt(today, '0930') + amountAt(szToday, '0930');
       var aucBase = amountAt(yest, '0930') + amountAt(szYest, '0930');
       var hasAuc = !!(today.minutes[0] && today.minutes[0].hm === '0930' &&
                       isFinite(aucCur) && isFinite(aucBase));
-      var aucLive = isToday && hasAuc;
-      var ad = hasAuc ? Math.round((aucCur - aucBase) / 1e8) : null;
-      var aw = ad === null ? '' :
-               (ad > FLAT ? '放量 ' + fmt(ad) + ' 亿' :
-                (ad < -FLAT ? '缩量 ' + fmt(-ad) + ' 亿' : '基本持平（' + sign(ad) + ad + ' 亿）'));
-      if(ph === 'auction' && !aucLive){
-        $('aucVal').textContent = '进行中';
-      } else if(hasAuc){
-        $('aucVal').textContent = (aucLive ? '' : md(today.date) + ' ') +
-          '竞价 ' + fmt(aucCur/1e8) + ' 亿 · ' + (aucLive ? '较昨日同期' : '') + aw;
-      } else {
-        $('aucVal').textContent = '--';
-      }
+      var aucRatio = (hasAuc && aucBase > 0) ? (aucCur - aucBase) / aucBase * 100 : null;
+      renderAuction(openPct0, hasAuc ? aucCur : null, hasAuc ? aucBase : null, aucRatio, ph, md(today.date));
 
       if(ph === 'auction' && !aucLive){
         $('heroWhen').textContent = '集合竞价';
